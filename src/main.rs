@@ -66,9 +66,19 @@ fn run<B: ratatui::backend::Backend>(terminal: &mut Terminal<B>, app: &mut App) 
         let step = if big { 100 } else { 10 };
 
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-            KeyCode::Up | KeyCode::BackTab => app.focus = app.focus.prev(),
-            KeyCode::Down | KeyCode::Tab => app.focus = app.focus.next(),
+            // Direct numeric entry on the focused thruster.
+            KeyCode::Char(c) if c.is_ascii_digit() => app.input_digit(c),
+            KeyCode::Enter => app.commit_input(),
+            KeyCode::Backspace => app.input_backspace(),
+            // Esc cancels typing if editing, otherwise quits.
+            KeyCode::Esc => {
+                if !app.cancel_input() {
+                    return Ok(());
+                }
+            }
+            KeyCode::Char('q') => return Ok(()),
+            KeyCode::Up | KeyCode::BackTab => app.focus_prev(),
+            KeyCode::Down | KeyCode::Tab => app.focus_next(),
             KeyCode::Left | KeyCode::Char('-') => app.adjust(-step),
             KeyCode::Right | KeyCode::Char('+') | KeyCode::Char('=') => app.adjust(step),
             KeyCode::Char(' ') => app.toggle_damper(),

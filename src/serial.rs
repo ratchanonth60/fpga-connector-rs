@@ -31,8 +31,8 @@ pub enum ToWorker {
 pub enum FromWorker {
     Log(String),
     Connected(bool),
-    Tx,           // one packet written
-    Rx(Vec<u8>),  // bytes received from FPGA
+    Tx,          // one packet written
+    Rx(Vec<u8>), // bytes received from FPGA
 }
 
 pub fn hex(bytes: &[u8]) -> String {

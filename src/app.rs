@@ -3,7 +3,7 @@
 use std::sync::mpsc::{Receiver, Sender};
 
 use crate::packet::{MAX_DURATION, Packet};
-use crate::serial::{hex, FromWorker, PortEntry, ToWorker, list_ports};
+use crate::serial::{FromWorker, PortEntry, ToWorker, hex, list_ports};
 
 pub const BAUD_RATES: [u32; 4] = [9600, 115200, 921600, 1_000_000];
 const LOG_MAX: usize = 100;
@@ -62,6 +62,8 @@ pub struct App {
     pub auto_send: bool,
     pub stream: bool,
     pub debug: bool,
+    /// Digit buffer for the focused thruster while typing a value directly.
+    pub input: Option<String>,
     pub connected: bool,
     pub tx_count: u64,
     pub rx_count: u64,
@@ -87,6 +89,7 @@ impl App {
             auto_send: false,
             stream: false,
             debug: false,
+            input: None,
             connected: false,
             tx_count: 0,
             rx_count: 0,
@@ -180,6 +183,7 @@ impl App {
     }
 
     pub fn send_once(&mut self) {
+        self.commit_input(); // flush any typed digits into the packet first
         // Auto-connect if needed; channel is FIFO so Connect runs before SendOnce.
         if !self.connected {
             self.reconnect();
@@ -223,8 +227,55 @@ impl App {
         }
     }
 
+    // ── Direct numeric entry for the focused thruster ──────────────────────
+
+    /// Append a typed digit (max 4 → up to 9999, clamped on commit).
+    pub fn input_digit(&mut self, c: char) {
+        if self.focus.thruster_idx().is_none() {
+            return;
+        }
+        let buf = self.input.get_or_insert_with(String::new);
+        if buf.len() < 4 {
+            buf.push(c);
+        }
+    }
+
+    pub fn input_backspace(&mut self) {
+        if let Some(buf) = self.input.as_mut() {
+            buf.pop();
+        }
+    }
+
+    /// Commit the typed value to the focused thruster (clamped). No-op if not
+    /// editing. Called before any focus change / send so nothing is lost.
+    pub fn commit_input(&mut self) {
+        let Some(buf) = self.input.take() else { return };
+        let Some(i) = self.focus.thruster_idx() else { return };
+        if let Ok(v) = buf.parse::<u32>() {
+            self.thrusters[i] = v.min(MAX_DURATION as u32) as u16;
+            self.sync_packet();
+        }
+    }
+
+    /// Cancel typing. Returns true if it consumed an active edit (so Esc only
+    /// quits when not editing).
+    pub fn cancel_input(&mut self) -> bool {
+        self.input.take().is_some()
+    }
+
+    pub fn focus_next(&mut self) {
+        self.commit_input();
+        self.focus = self.focus.next();
+    }
+
+    pub fn focus_prev(&mut self) {
+        self.commit_input();
+        self.focus = self.focus.prev();
+    }
+
     /// Adjust the focused field. Reconnects on port/baud change.
     pub fn adjust(&mut self, delta: i32) {
+        self.commit_input(); // typed digits win before +/- nudges
         match self.focus {
             Field::Port => {
                 if !self.ports.is_empty() {
@@ -255,6 +306,12 @@ impl App {
 fn ascii(bytes: &[u8]) -> String {
     bytes
         .iter()
-        .map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' })
+        .map(|&b| {
+            if (0x20..0x7f).contains(&b) {
+                b as char
+            } else {
+                '.'
+            }
+        })
         .collect()
 }

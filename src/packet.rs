@@ -1,6 +1,22 @@
 //! Host-side packet protocol for the Basys 3 FPGA thruster controller.
 
+use zerocopy::little_endian::U16;
+use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
+
 pub const MAX_DURATION: u16 = 1000;
+
+/// Wire layout, exactly 11 bytes (`repr(C, packed)` → no padding). Maps 1:1 to
+/// PKT_PARSER.vhd. zerocopy gives us the byte view without manual shuffling.
+#[repr(C, packed)]
+#[derive(IntoBytes, FromBytes, Immutable, KnownLayout)]
+struct Wire {
+    header: u8,    // 0xAA sync
+    flags: u8,     // bit0 = damper
+    thr: [U16; 4], // thruster durations, little-endian
+    checksum: u8,  // XOR of bytes 1..=9
+}
+
+const _: () = assert!(core::mem::size_of::<Wire>() == 11);
 
 pub struct Packet {
     pub damper: bool,
@@ -10,19 +26,17 @@ pub struct Packet {
 impl Packet {
     /// 11-byte little-endian packet. See README "Packet Format".
     ///
-    /// Checksum = XOR of bytes[1..=9] (inclusive of offset 9, the T3 high
-    /// byte). FPGA side must XOR offsets 1 through 9 inclusive to match.
+    /// Checksum = XOR of bytes[1..=9] (flags + the four LE thruster words),
+    /// inclusive of offset 9 (T3 high byte). FPGA must XOR the same range.
     pub fn encode(&self) -> [u8; 11] {
-        let mut b = [0u8; 11];
-        b[0] = 0xAA; // sync header
-        b[1] = if self.damper { 0x01 } else { 0x00 }; // flags: bit0 = damper
-        for (i, &t) in self.thrusters.iter().enumerate() {
-            let v = t.min(MAX_DURATION).to_le_bytes();
-            b[2 + i * 2] = v[0];
-            b[2 + i * 2 + 1] = v[1];
-        }
-        b[10] = b[1..=9].iter().fold(0u8, |acc, &x| acc ^ x);
-        b
+        let mut w = Wire {
+            header: 0xAA,
+            flags: self.damper as u8,
+            thr: self.thrusters.map(|t| U16::new(t.min(MAX_DURATION))),
+            checksum: 0,
+        };
+        w.checksum = w.as_bytes()[1..=9].iter().fold(0u8, |acc, &x| acc ^ x);
+        w.as_bytes().try_into().unwrap()
     }
 }
 

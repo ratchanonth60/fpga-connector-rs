@@ -12,29 +12,50 @@ use crate::app::{App, Field};
 use crate::packet::MAX_DURATION;
 
 pub fn ui(f: &mut Frame, app: &App) {
-    let chunks = Layout::default()
+    // Top status bar, central two-column body, bottom help line.
+    let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(5), // port + baud + status
+            Constraint::Length(5), // connection / status
+            Constraint::Min(0),    // body
+            Constraint::Length(1), // help
+        ])
+        .split(f.area());
+
+    render_conn(f, outer[0], app);
+
+    // Body: left = controls, right = monitor.
+    let body = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(40), Constraint::Min(20)])
+        .split(outer[1]);
+
+    // Left column: 4 thruster gauges + damper.
+    let left = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
             Constraint::Length(3), // T0
             Constraint::Length(3), // T1
             Constraint::Length(3), // T2
             Constraint::Length(3), // T3
             Constraint::Length(3), // damper
-            Constraint::Length(3), // packet preview
-            Constraint::Min(4),    // log
-            Constraint::Length(1), // help
+            Constraint::Min(0),    // spacer
         ])
-        .split(f.area());
-
-    render_conn(f, chunks[0], app);
+        .split(body[0]);
     for i in 0..4 {
-        render_thruster(f, chunks[1 + i], app, i);
+        render_thruster(f, left[i], app, i);
     }
-    render_damper(f, chunks[5], app);
-    render_preview(f, chunks[6], app);
-    render_log(f, chunks[7], app);
-    render_help(f, chunks[8]);
+    render_damper(f, left[4], app);
+
+    // Right column: packet preview on top, console fills the rest.
+    let right = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(4)])
+        .split(body[1]);
+    render_preview(f, right[0], app);
+    render_log(f, right[1], app);
+
+    render_help(f, outer[2]);
 }
 
 fn focus_style(active: bool) -> Style {
@@ -110,6 +131,19 @@ fn render_thruster(f: &mut Frame, area: Rect, app: &App, i: usize) {
     let val = app.thrusters[i];
     let ratio = val as f64 / MAX_DURATION as f64;
     let active = app.focus == field;
+    // While typing on this channel, show the live digit buffer + cursor.
+    let editing = active && app.input.is_some();
+    let label = match &app.input {
+        Some(buf) if active => format!("▶{buf}_ ms"),
+        _ => format!("{val} ms"),
+    };
+    let bar_color = if editing {
+        Color::Magenta
+    } else if active {
+        Color::Yellow
+    } else {
+        Color::Cyan
+    };
     let g = Gauge::default()
         .block(
             Block::default()
@@ -117,9 +151,9 @@ fn render_thruster(f: &mut Frame, area: Rect, app: &App, i: usize) {
                 .title(Span::styled(format!(" Thruster {i} "), focus_style(active)))
                 .border_style(focus_style(active)),
         )
-        .gauge_style(Style::default().fg(if active { Color::Yellow } else { Color::Cyan }))
+        .gauge_style(Style::default().fg(bar_color))
         .ratio(ratio)
-        .label(format!("{val} ms"));
+        .label(label);
     f.render_widget(g, area);
 }
 
@@ -196,7 +230,10 @@ fn log_color(line: &str) -> Color {
         Color::Cyan
     } else if line.starts_with("TX") || line.starts_with("tx") {
         Color::Blue
-    } else if line.starts_with("[debug]") || line.starts_with("[auto]") || line.starts_with("[stream]") {
+    } else if line.starts_with("[debug]")
+        || line.starts_with("[auto]")
+        || line.starts_with("[stream]")
+    {
         Color::Magenta
     } else {
         Color::Gray
@@ -205,7 +242,7 @@ fn log_color(line: &str) -> Color {
 
 fn render_help(f: &mut Frame, area: Rect) {
     let p = Paragraph::new(
-        "↑↓/Tab focus  ←→ -/+ adjust(Shift±100)  Space damper  s send  l AUTO(on-change)  m STREAM(20Hz)  D debug  v verify  c connect  d disconnect  r refresh  q quit",
+        "↑↓/Tab focus  ←→ -/+ adjust(Shift±100)  0-9 type Enter set  Space damper  s send  l AUTO  m STREAM  D debug  v verify  c connect  d disconnect  q quit",
     )
     .style(Style::default().fg(Color::DarkGray));
     f.render_widget(p, area);
